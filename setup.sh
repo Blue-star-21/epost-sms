@@ -2,7 +2,7 @@
 # AWS Lightsail(Ubuntu 24.04, 서울) 서버에서 한 번 실행: bash setup.sh
 set -euo pipefail
 cd "$(dirname "$0")"
-sudo timedatectl set-timezone Asia/Seoul
+sudo timedatectl set-timezone Asia/Seoul && sudo systemctl restart cron
 sudo apt-get update -y && sudo apt-get install -y python3-venv fonts-nanum
 # 1GB 서버에서 Chromium 이 메모리 부족으로 죽지 않도록 스왑 1GB
 if ! swapon --show | grep -q swapfile; then
@@ -21,4 +21,4 @@ if [ ! -f .env ]; then
 fi
 # 월~토 18:00 (서버 시간대 = 서울)
 { crontab -l 2>/dev/null | grep -v epost-sms/run.sh || true; echo "0 18 * * 1-6 $PWD/run.sh"; } | crontab -
-echo ">> SETUP DONE. Runs Mon-Sat 18:00 KST."; crontab -l
+echo ">> SETUP DONE. Runs Mon-Sat 18:00 KST."; date; crontab -l
