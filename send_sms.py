@@ -73,14 +73,19 @@ def mask(phone):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("excel", type=Path)
+    ap.add_argument("excel", help="엑셀 경로, 또는 sample (가짜 1건으로 시험)")
     args = ap.parse_args()
 
     dry = os.environ.get("DRY_RUN", "1") != "0"
     test_to = re.sub(r"\D", "", os.environ.get("TEST_TO", ""))
     template = os.environ.get("MESSAGE_TEMPLATE") or DEFAULT_TEMPLATE
 
-    rows = load_rows(args.excel)
+    if args.excel == "sample":
+        if not test_to:
+            sys.exit("sample 시험은 .env 에 TEST_TO(본인 번호)를 넣어야 합니다.")
+        rows = [{"name": "테스트", "phone": test_to, "tracking": "6070000000000"}]
+    else:
+        rows = load_rows(Path(args.excel))
     print(f"발송 대상 {len(rows)}건 (DRY_RUN={'예' if dry else '아니오'}"
           f"{', 테스트번호로만 발송' if test_to else ''})")
     msgs = []
