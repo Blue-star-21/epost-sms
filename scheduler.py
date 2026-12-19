@@ -1,4 +1,4 @@
-"""Docker(NAS)용: 컨테이너 안에서 월~토 18:00(서울)에 run_once 실행."""
+"""Docker(NAS)용: 컨테이너 안에서 월~금 18:00(서울)에 run_once 실행."""
 import subprocess
 import time
 from datetime import datetime, timedelta, timezone
@@ -16,10 +16,10 @@ def run_once():
 
 def main():
     last = None
-    print("스케줄러 시작: 월~토 18:00 실행", flush=True)
+    print("스케줄러 시작: 월~금 18:00 실행", flush=True)
     while True:
         now = datetime.now(KST)
-        if now.weekday() < 6 and (now.hour, now.minute) == RUN_AT and last != now.date():
+        if now.weekday() < 5 and (now.hour, now.minute) == RUN_AT and last != now.date():
             last = now.date()
             try:
                 run_once()
