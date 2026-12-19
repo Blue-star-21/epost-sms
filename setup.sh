@@ -14,7 +14,7 @@ python3 -m venv .venv
 sudo .venv/bin/python -m playwright install-deps chromium
 .venv/bin/python -m playwright install chromium
 mkdir -p data logs
-chmod +x run.sh
+git config core.fileMode false
 if [ ! -f .env ]; then
   cp .env.example .env && chmod 600 .env
   echo ">> .env created. Fill it in with: nano .env"
