@@ -17,8 +17,8 @@ mkdir -p data logs
 chmod +x run.sh
 if [ ! -f .env ]; then
   cp .env.example .env && chmod 600 .env
-  echo ">> .env 파일이 만들어졌습니다. 'nano .env' 로 값을 채워 주세요."
+  echo ">> .env created. Fill it in with: nano .env"
 fi
 # 월~토 18:00 (서버 시간대 = 서울)
-( crontab -l 2>/dev/null | grep -v epost-sms/run.sh ; echo "0 18 * * 1-6 $PWD/run.sh" ) | crontab -
-echo ">> 설치 완료. 매일(월~토) 18:00 에 실행됩니다."
+{ crontab -l 2>/dev/null | grep -v epost-sms/run.sh || true; echo "0 18 * * 1-6 $PWD/run.sh"; } | crontab -
+echo ">> SETUP DONE. Runs Mon-Sat 18:00 KST."; crontab -l
