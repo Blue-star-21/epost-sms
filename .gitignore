@@ -2,3 +2,7 @@ __pycache__/
 *.xlsx
 *.xls
 debug/
+.env
+logs/
+data/
+.venv/

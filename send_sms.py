@@ -1,6 +1,6 @@
 """우체국 이용내역 엑셀 -> 받는 분에게 등기번호 문자 발송.
 
-환경변수 (GitHub Secrets 로 설정):
+환경변수 (서버의 .env 파일):
   EPOST_ID, EPOST_PW          인터넷우체국 로그인
   SOLAPI_API_KEY, SOLAPI_API_SECRET
   SENDER_NUMBER               솔라피에 등록한 발신번호
