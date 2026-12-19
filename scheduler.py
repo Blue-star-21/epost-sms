@@ -8,10 +8,12 @@ RUN_AT = (18, 0)
 
 
 def run_once():
+    import glob
     day = datetime.now(KST).strftime("%Y%m%d")
-    xlsx = f"data/{day}.xlsx"
-    subprocess.run(["python", "download_excel.py", "--out", xlsx], check=True)
-    subprocess.run(["python", "send_sms.py", xlsx], check=True)
+    subprocess.run(["python", "download_excel.py", "--outdir", f"data/{day}", "--date", day], check=True)
+    files = sorted(glob.glob(f"data/{day}/*.xls"))
+    if files:
+        subprocess.run(["python", "send_sms.py", *files, "--date", day], check=True)
 
 
 def main():
