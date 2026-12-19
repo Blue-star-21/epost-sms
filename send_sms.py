@@ -25,6 +25,8 @@ DEFAULT_TEMPLATE = (
 NAME_KEYS = ["받는분", "받는 분", "수취인", "수령인", "수신인"]
 PHONE_KEYS = ["휴대폰", "휴대전화", "핸드폰", "전화", "연락처"]
 TRACK_KEYS = ["등기번호", "운송장", "송장번호"]
+DATE_KEYS = ["사전접수일", "접수일"]
+SENT_LOG = Path("data/sent.txt")
 
 
 def find_col(columns, keys, exclude=()):
@@ -36,7 +38,7 @@ def find_col(columns, keys, exclude=()):
     return None
 
 
-def load_rows(path: Path):
+def load_rows(path: Path, only_date: str | None = None):
     raw = pd.read_excel(path, header=None, dtype=str)
     # 제목줄 등이 위에 있을 수 있어 '등기번호' 가 있는 줄을 헤더로 사용
     header_idx = next(
@@ -50,6 +52,7 @@ def load_rows(path: Path):
     name_c = find_col(cols, NAME_KEYS)
     phone_c = find_col(cols, PHONE_KEYS, exclude=("보내는", "발송인"))
     track_c = find_col(cols, TRACK_KEYS)
+    date_c = find_col(cols, DATE_KEYS)
     if not (phone_c and track_c):
         sys.exit(f"필요한 열을 찾지 못했습니다. 열 목록: {cols}")
 
@@ -59,6 +62,8 @@ def load_rows(path: Path):
         phone = re.sub(r"\D", "", str(r.get(phone_c) or ""))
         name = str(r.get(name_c) or "").strip() if name_c else ""
         if len(tracking) != 13 or not phone.startswith("01") or len(phone) not in (10, 11):
+            continue
+        if only_date and date_c and re.sub(r"\D", "", str(r.get(date_c)))[:8] != only_date:
             continue
         if tracking in seen:
             continue
@@ -73,19 +78,29 @@ def mask(phone):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("excel", help="엑셀 경로, 또는 sample (가짜 1건으로 시험)")
+    ap.add_argument("excel", nargs="+", help="엑셀 경로(여러 개 가능), 또는 sample")
+    ap.add_argument("--date", help="이 사전접수일(YYYYMMDD)만 발송. 생략하면 날짜 무관")
     args = ap.parse_args()
 
     dry = os.environ.get("DRY_RUN", "1") != "0"
     test_to = re.sub(r"\D", "", os.environ.get("TEST_TO", ""))
     template = os.environ.get("MESSAGE_TEMPLATE") or DEFAULT_TEMPLATE
 
-    if args.excel == "sample":
+    if args.excel == ["sample"]:
         if not test_to:
             sys.exit("sample 시험은 .env 에 TEST_TO(본인 번호)를 넣어야 합니다.")
         rows = [{"name": "테스트", "phone": test_to, "tracking": "6070000000000"}]
     else:
-        rows = load_rows(Path(args.excel))
+        rows, seen = [], set()
+        for x in args.excel:
+            for r in load_rows(Path(x), args.date):
+                if r["tracking"] not in seen:
+                    seen.add(r["tracking"]); rows.append(r)
+        sent = set(SENT_LOG.read_text().split()) if SENT_LOG.exists() else set()
+        skipped = [r for r in rows if r["tracking"] in sent]
+        rows = [r for r in rows if r["tracking"] not in sent]
+        if skipped:
+            print(f"이미 보낸 {len(skipped)}건은 건너뜁니다.")
     print(f"발송 대상 {len(rows)}건 (DRY_RUN={'예' if dry else '아니오'}"
           f"{', 테스트번호로만 발송' if test_to else ''})")
     msgs = []
@@ -111,6 +126,10 @@ def main():
     reqs = [RequestMessage(from_=sender, to=to, text=text) for to, text in msgs]
     res = svc.send(reqs)
     info = res.group_info.count
+    if not test_to and args.excel != ["sample"]:
+        SENT_LOG.parent.mkdir(exist_ok=True)
+        with SENT_LOG.open("a") as f:
+            f.writelines(r["tracking"] + "\n" for r in rows)
     print(f"발송 요청 완료: 전체 {info.total}, 성공접수 {info.registered_success}, "
           f"실패 {info.registered_failed}")
 

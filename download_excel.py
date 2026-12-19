@@ -10,7 +10,9 @@ from pathlib import Path
 from playwright.sync_api import sync_playwright
 
 KST = timezone(timedelta(hours=9))
-LOGIN_URL = "https://www.epost.go.kr/usr/login/cafzc008k01.jsp"  # TODO: 실제 로그인 URL 확인
+LIST_URL = "https://service.epost.go.kr/front.commonpostplus.ParcelRetrieveMyBefRecevList.postal"
+LOGIN_URL = ("https://www.epost.go.kr/usr/login/cafzc008k01.jsp?loginType=login&s_url="
+             + LIST_URL + "&login=plus_bsearch&webacc=")
 
 
 def main():
@@ -27,10 +29,10 @@ def main():
                                    accept_downloads=True).new_page()
         try:
             page.goto(LOGIN_URL, wait_until="domcontentloaded")
-            # TODO: 실제 선택자로 교체
             page.fill("#id", os.environ["EPOST_ID"])
-            page.fill("#pwd", os.environ["EPOST_PW"])
-            page.click("text=로그인")
+            page.fill("#passwd", os.environ["EPOST_PW"])
+            page.click("a[onclick^='checkVal']")
+            page.wait_for_url("**service.epost.go.kr/**", timeout=60000)
             page.wait_for_load_state("networkidle")
 
             # TODO: 우체국B2B > 국내소포 > ... 이용내역 조회 화면으로 이동, 날짜=today 조회
