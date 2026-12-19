@@ -1,0 +1,8 @@
+services:
+  epost-sms:
+    build: .
+    env_file: .env
+    restart: unless-stopped
+    volumes:
+      - ./data:/app/data
+      - ./debug:/app/debug
