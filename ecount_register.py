@@ -47,10 +47,21 @@ REQUIRED = ["BUSINESS_NO", "CUST_NAME"]
 
 # ---------- 구글 드라이브 ----------
 def drive_service():
-    from google.oauth2 import service_account
+    """~/.ecount/gdrive-user.json(사용자 구글 계정 로그인)이 있으면 그것을, 없으면 서비스 계정을 사용."""
     from googleapiclient.discovery import build
-    creds = service_account.Credentials.from_service_account_file(
-        str(CONF_DIR / "gdrive-sa.json"), scopes=["https://www.googleapis.com/auth/drive"])
+    scopes = ["https://www.googleapis.com/auth/drive"]
+    user_tok = CONF_DIR / "gdrive-user.json"
+    if user_tok.exists():
+        from google.auth.transport.requests import Request
+        from google.oauth2.credentials import Credentials
+        creds = Credentials.from_authorized_user_file(str(user_tok), scopes)
+        if not creds.valid:
+            creds.refresh(Request())
+            user_tok.write_text(creds.to_json())
+    else:
+        from google.oauth2 import service_account
+        creds = service_account.Credentials.from_service_account_file(
+            str(CONF_DIR / "gdrive-sa.json"), scopes=scopes)
     return build("drive", "v3", credentials=creds, cache_discovery=False)
 
 
