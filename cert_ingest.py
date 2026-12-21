@@ -31,7 +31,14 @@ CERT_FOLDER_ID = "1CGTN3SZrQ5uANUnIoi2KcjndjqpNq-El"
 DONE_FOLDER_ID = "1ieId0d_dsFtlrMwt-ES_5uyunE8KRGph"
 STATE = CONF_DIR / "cert_state.json"
 MIME_OK = {"image/jpeg", "image/png", "application/pdf"}
-EMAIL_RE = re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+")
+EMAIL_RE = re.compile(r"[A-Za-z0-9.%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}")
+
+
+def find_email(text, is_filename=False):
+    if is_filename:
+        text = re.sub(r"\.(jpe?g|png|pdf)$", "", text, flags=re.I)
+    m = EMAIL_RE.search(text or "")
+    return m.group(0).strip(".-+") if m else ""
 MARK = "[이메일 확인 요청] "
 GEMINI = "https://generativelanguage.googleapis.com/v1beta"
 
@@ -197,8 +204,7 @@ def main():
         except Exception as e:
             print(f"- [FAIL] read {fid}: {e}")
             continue
-        m = EMAIL_RE.search(fname)
-        email = m.group(0) if m else EMAIL_RE.search(info["이메일"]).group(0) if EMAIL_RE.search(info["이메일"]) else ""
+        email = find_email(fname, True) or find_email(info["이메일"])
         company = info["상호"]
         tag = f"biz={info['사업자등록번호']} email={email or '-'}"
         if not email:
