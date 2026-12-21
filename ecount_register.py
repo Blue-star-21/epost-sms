@@ -163,6 +163,7 @@ class Ecount:
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--commit", action="store_true", help="실제로 이카운트에 전송")
+    ap.add_argument("--quiet", action="store_true", help="새 줄이 없으면 아무것도 출력하지 않음 (자동 실행용)")
     ap.add_argument("--xlsx", type=Path, help="드라이브 대신 로컬 엑셀 (미리보기용)")
     args = ap.parse_args()
 
@@ -177,6 +178,8 @@ def main():
         data = drive_download(svc, conf["DRIVE_FILE_ID"])
     wb = load_workbook(io.BytesIO(data))
     ws, status_col, rows = read_rows(wb)
+    if not rows and args.quiet:
+        return
     print(f"rows to register: {len(rows)} (MODE={mode}, {'COMMIT' if args.commit else 'PREVIEW only'})")
 
     api = None
