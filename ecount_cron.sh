@@ -5,6 +5,7 @@ cd "$(dirname "$0")"
 mkdir -p logs
 exec 9>/tmp/ecount_register.lock
 flock -n 9 || exit 0            # 이전 실행이 아직 돌고 있으면 건너뜀
+git pull -q --ff-only >/dev/null 2>&1 || true   # 최신 코드 자동 반영
 out=$( { .venv/bin/python cert_ingest.py --commit --quiet; .venv/bin/python ecount_register.py --commit --quiet; } 2>&1)
 rc=$?
 if [ -n "$out" ] || [ $rc -ne 0 ]; then
