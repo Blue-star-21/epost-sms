@@ -63,18 +63,42 @@ def norm(h):
 
 
 # ---------- Gemini ----------
-def pick_model(key, conf):
+MODEL_CACHE = CONF_DIR / "gemini_model.txt"
+SKIP = ("tts", "live", "image", "embedding", "audio", "native", "veo", "imagen", "aqa", "robotics", "computer")
+
+
+def candidate_models(key, conf):
+    """무료 한도가 있는 모델을 찾기 위해 후보를 여러 개 돌려줌 (성공한 모델은 기억)."""
     if conf.get("GEMINI_MODEL"):
-        return conf["GEMINI_MODEL"]
-    r = requests.get(f"{GEMINI}/models", headers={"x-goog-api-key": key}, timeout=30)
+        return [conf["GEMINI_MODEL"]]
+    r = requests.get(f"{GEMINI}/models?pageSize=200", headers={"x-goog-api-key": key}, timeout=30)
     r.raise_for_status()
     names = [m["name"].split("/", 1)[1] for m in r.json().get("models", [])
              if "generateContent" in m.get("supportedGenerationMethods", [])]
-    flash = [n for n in names if "flash" in n and "lite" not in n and "preview" not in n and "image" not in n
-             and "tts" not in n and "live" not in n]
-    if not flash:
-        raise RuntimeError(f"사용할 Gemini 모델을 못 찾음. 목록: {names[:20]}")
-    return sorted(flash)[-1]
+    names = [n for n in names if not any(x in n for x in SKIP)]
+
+    def rank(n):  # 가벼운(무료 한도가 넉넉한) 모델 먼저, 정식 버전 먼저
+        return ("lite" not in n, "flash" not in n, "preview" in n or "exp" in n, n)
+    names.sort(key=rank)
+    if MODEL_CACHE.exists() and MODEL_CACHE.read_text().strip() in names:
+        names.insert(0, names.pop(names.index(MODEL_CACHE.read_text().strip())))
+    return names[:8]
+
+
+def gemini_read_any(key, models, data, mime):
+    errs = []
+    for m in models:
+        try:
+            out = gemini_read(key, m, data, mime)
+            MODEL_CACHE.write_text(m)
+            if models[0] != m:
+                models.insert(0, models.pop(models.index(m)))
+            return out, m
+        except RuntimeError as e:
+            errs.append(f"{m}: {str(e)[:60]}")
+            if not any(c in str(e) for c in ("429", "404", "403", "400")):
+                break
+    raise RuntimeError(" | ".join(errs))
 
 
 def gemini_read(key, model, data: bytes, mime: str) -> dict:
@@ -191,8 +215,8 @@ def main():
         return
 
     key = conf["GEMINI_API_KEY"]
-    model = pick_model(key, conf)
-    print(f"gemini model: {model}")
+    models = candidate_models(key, conf)
+    print("gemini candidates: " + ", ".join(models))
     xlsx_id = conf["DRIVE_FILE_ID"]
     wb = load_workbook(io.BytesIO(drive_download(svc, xlsx_id)))
     changed = False
@@ -200,7 +224,10 @@ def main():
     for f in todo:
         fid, fname = f["id"], f["name"]
         try:
-            info = (state.get(fid) or {}).get("ocr") or gemini_read(key, model, drive_download(svc, fid), f["mimeType"])
+            info = (state.get(fid) or {}).get("ocr")
+            if not info:
+                info, used = gemini_read_any(key, models, drive_download(svc, fid), f["mimeType"])
+                print(f"  read with {used}")
         except Exception as e:
             print(f"- [FAIL] read {fid}: {e}")
             continue
