@@ -80,10 +80,10 @@ def read_rows(wb):
     status_col = header.index(STATUS_HEADER) + 1
     COLS.update(map_columns(header))
     letters = {h: ws.cell(1, i + 1).column_letter for i, h in enumerate(header)}
-    print("columns: " + ", ".join(f"{k}<-{letters[v]}" for k, v in COLS.items()))
+    COLS["_info"] = "columns: " + ", ".join(f"{k}<-{letters[v]}" for k, v in COLS.items())
     nf = [k for k in FIELD_MAP if k not in COLS]
     if nf:
-        print("columns NOT found: " + ", ".join(nf))
+        COLS["_info"] += " | NOT found: " + ", ".join(nf)
     rows = []
     for r in range(2, ws.max_row + 1):
         vals = {h: ws.cell(r, i + 1).value for i, h in enumerate(header) if h}
@@ -180,6 +180,7 @@ def main():
     ws, status_col, rows = read_rows(wb)
     if not rows and args.quiet:
         return
+    print(COLS.pop("_info"))
     print(f"rows to register: {len(rows)} (MODE={mode}, {'COMMIT' if args.commit else 'PREVIEW only'})")
 
     api = None
