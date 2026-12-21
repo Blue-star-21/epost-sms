@@ -79,6 +79,7 @@ def mask(phone):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("excel", nargs="+", help="엑셀 경로(여러 개 가능), 또는 sample")
+    ap.add_argument("--limit", type=int, help="앞에서 N건만 (시험용)")
     ap.add_argument("--date", help="이 사전접수일(YYYYMMDD)만 발송. 생략하면 날짜 무관")
     args = ap.parse_args()
 
@@ -101,6 +102,8 @@ def main():
         rows = [r for r in rows if r["tracking"] not in sent]
         if skipped:
             print(f"이미 보낸 {len(skipped)}건은 건너뜁니다.")
+    if args.limit:
+        rows = rows[:args.limit]
     print(f"발송 대상 {len(rows)}건 (DRY_RUN={'예' if dry else '아니오'}"
           f"{', 테스트번호로만 발송' if test_to else ''})")
     msgs = []
