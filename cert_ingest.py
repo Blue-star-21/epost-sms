@@ -82,7 +82,7 @@ def candidate_models(key, conf):
     names.sort(key=rank)
     if MODEL_CACHE.exists() and MODEL_CACHE.read_text().strip() in names:
         names.insert(0, names.pop(names.index(MODEL_CACHE.read_text().strip())))
-    return names[:8]
+    return names[:15]
 
 
 def gemini_read_any(key, models, data, mime):
