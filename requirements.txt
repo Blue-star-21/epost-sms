@@ -3,3 +3,6 @@ openpyxl>=3.1
 xlrd>=2.0
 pandas>=2.2
 solapi>=5.0.3
+requests>=2.31
+google-api-python-client>=2.130
+google-auth>=2.29

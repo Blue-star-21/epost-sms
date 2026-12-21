@@ -1,0 +1,196 @@
+"""구글 드라이브 '사업자등록증 정리.xlsx' 에서 '이카운트 등록'(R열)이 빈 줄을 이카운트 거래처로 등록.
+
+설정 파일 (커밋 금지):
+  ~/.ecount/ecount.json   {"COM_CODE": "...", "USER_ID": "...", "API_CERT_KEY": "...", "MODE": "test" | "prod",
+                           "DRIVE_FILE_ID": "1e5tbEJ55LQ_ggTpnnM2ipQSSNfwy6G3F"}
+  ~/.ecount/gdrive-sa.json  구글 서비스 계정 키 (파일을 이 계정 이메일에 '편집자'로 공유)
+
+사용:
+  python ecount_register.py                 # 미리보기: 보낼 값만 출력 (전송 안 함)
+  python ecount_register.py --commit        # 실제 전송
+  python ecount_register.py --xlsx 파일.xlsx  # 드라이브 대신 로컬 파일로 미리보기
+
+결과: logs/ecount_YYYYMMDD_HHMMSS.csv (줄별 성공/실패 사유)
+MODE=prod 이고 --commit 일 때만 성공한 줄의 R열에 '등록 YYYY-MM-DD' 를 써서 드라이브에 다시 저장합니다.
+(MODE=test 는 이카운트 테스트 서버라 R열을 건드리지 않습니다.)
+"""
+import argparse
+import csv
+import io
+import json
+import re
+import sys
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+import requests
+from openpyxl import load_workbook
+
+KST = timezone(timedelta(hours=9))
+CONF_DIR = Path.home() / ".ecount"
+STATUS_HEADER = "이카운트 등록"
+
+# 엑셀 열 이름 -> 이카운트 SaveBasicCust 필드 (API 매뉴얼 [거래처등록] 기본 탭 기준)
+FIELD_MAP = {
+    "사업자등록번호": "BUSINESS_NO",
+    "거래처 상호(법인명)": "CUST_NAME",
+    "대표자": "BOSS_NAME",
+    "업태": "UPTAE",
+    "종목": "JONGMOK",
+    "전화번호": "TEL",
+    "전자세금계산서 이메일": "EMAIL",
+    "사업장 주소": "ADDR",
+}
+REQUIRED = ["BUSINESS_NO", "CUST_NAME"]
+
+
+# ---------- 구글 드라이브 ----------
+def drive_service():
+    from google.oauth2 import service_account
+    from googleapiclient.discovery import build
+    creds = service_account.Credentials.from_service_account_file(
+        str(CONF_DIR / "gdrive-sa.json"), scopes=["https://www.googleapis.com/auth/drive"])
+    return build("drive", "v3", credentials=creds, cache_discovery=False)
+
+
+def drive_download(svc, file_id) -> bytes:
+    from googleapiclient.http import MediaIoBaseDownload
+    buf = io.BytesIO()
+    dl = MediaIoBaseDownload(buf, svc.files().get_media(fileId=file_id, supportsAllDrives=True))
+    done = False
+    while not done:
+        _, done = dl.next_chunk()
+    return buf.getvalue()
+
+
+def drive_upload(svc, file_id, data: bytes):
+    from googleapiclient.http import MediaIoBaseUpload
+    media = MediaIoBaseUpload(io.BytesIO(data),
+                              mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+    svc.files().update(fileId=file_id, media_body=media, supportsAllDrives=True).execute()
+
+
+# ---------- 엑셀 ----------
+def read_rows(wb):
+    ws = wb.worksheets[0]
+    header = [str(c.value).strip() if c.value is not None else "" for c in ws[1]]
+    if STATUS_HEADER not in header:
+        sys.exit(f"'{STATUS_HEADER}' 열을 찾지 못했습니다. 첫 줄: {header}")
+    status_col = header.index(STATUS_HEADER) + 1
+    rows = []
+    for r in range(2, ws.max_row + 1):
+        vals = {h: ws.cell(r, i + 1).value for i, h in enumerate(header) if h}
+        if not any(v not in (None, "") for k, v in vals.items() if k != STATUS_HEADER):
+            continue  # 빈 줄
+        if str(vals.get(STATUS_HEADER) or "").strip():
+            continue  # 이미 등록 표시됨
+        rows.append((r, vals))
+    return ws, status_col, rows
+
+
+def to_cust(vals):
+    cust = {}
+    for col, key in FIELD_MAP.items():
+        v = vals.get(col)
+        v = "" if v is None else str(v).strip()
+        if key == "BUSINESS_NO":
+            v = re.sub(r"\D", "", v)
+        cust[key] = v
+    missing = [k for k in REQUIRED if not cust[k]]
+    return cust, missing
+
+
+# ---------- 이카운트 ----------
+class Ecount:
+    def __init__(self, conf):
+        self.c = conf
+        self.prefix = "sboapi" if conf.get("MODE", "test") != "prod" else "oapi"
+        self.s = requests.Session()
+
+    def _post(self, url, body):
+        r = self.s.post(url, json=body, timeout=30)
+        r.raise_for_status()
+        j = r.json()
+        if str(j.get("Status")) != "200":
+            raise RuntimeError(f"{url.split('/OAPI/')[-1]}: {j.get('Error') or j}")
+        return j
+
+    def login(self):
+        z = self._post(f"https://{self.prefix}.ecount.com/OAPI/V2/Zone", {"COM_CODE": self.c["COM_CODE"]})
+        self.zone = z["Data"]["ZONE"]
+        j = self._post(f"https://{self.prefix}{self.zone}.ecount.com/OAPI/V2/OAPILogin", {
+            "COM_CODE": self.c["COM_CODE"], "USER_ID": self.c["USER_ID"],
+            "API_CERT_KEY": self.c["API_CERT_KEY"], "LAN_TYPE": "ko-KR", "ZONE": self.zone})
+        self.session_id = j["Data"]["Datas"]["SESSION_ID"]
+
+    def save_cust(self, cust):
+        url = (f"https://{self.prefix}{self.zone}.ecount.com/OAPI/V2/AccountBasic/SaveBasicCust"
+               f"?SESSION_ID={self.session_id}")
+        j = self._post(url, {"CustList": [{"BulkDatas": cust}]})
+        d = j.get("Data") or {}
+        if d.get("FailCnt"):
+            det = (d.get("ResultDetails") or [{}])[0]
+            raise RuntimeError(det.get("TotalError") or json.dumps(det, ensure_ascii=False))
+        return d
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--commit", action="store_true", help="실제로 이카운트에 전송")
+    ap.add_argument("--xlsx", type=Path, help="드라이브 대신 로컬 엑셀 (미리보기용)")
+    args = ap.parse_args()
+
+    conf = json.loads((CONF_DIR / "ecount.json").read_text())
+    mode = conf.get("MODE", "test")
+
+    svc = None
+    if args.xlsx:
+        data = args.xlsx.read_bytes()
+    else:
+        svc = drive_service()
+        data = drive_download(svc, conf["DRIVE_FILE_ID"])
+    wb = load_workbook(io.BytesIO(data))
+    ws, status_col, rows = read_rows(wb)
+    print(f"등록 대상 {len(rows)}건 (MODE={mode}, {'실제 전송' if args.commit else '미리보기'})")
+
+    api = None
+    if args.commit and rows:
+        api = Ecount(conf)
+        api.login()
+
+    today = datetime.now(KST).strftime("%Y-%m-%d")
+    results, changed = [], False
+    for r, vals in rows:
+        cust, missing = to_cust(vals)
+        name = cust["CUST_NAME"] or f"(행 {r})"
+        if missing:
+            res, reason = "실패", f"필수값 없음: {', '.join(missing)}"
+        elif not args.commit:
+            res, reason = "미리보기", json.dumps(cust, ensure_ascii=False)
+        else:
+            try:
+                api.save_cust(cust)
+                res, reason = "성공", ""
+                if mode == "prod":
+                    ws.cell(r, status_col).value = f"등록 {today}"
+                    changed = True
+            except Exception as e:
+                res, reason = "실패", str(e)[:300]
+        print(f"- 행{r} {name}: {res} {reason}")
+        results.append({"행": r, "상호": name, "사업자번호": cust["BUSINESS_NO"], "결과": res, "사유": reason})
+
+    Path("logs").mkdir(exist_ok=True)
+    out = Path("logs") / f"ecount_{datetime.now(KST).strftime('%Y%m%d_%H%M%S')}.csv"
+    with out.open("w", newline="", encoding="utf-8-sig") as f:
+        w = csv.DictWriter(f, fieldnames=["행", "상호", "사업자번호", "결과", "사유"])
+        w.writeheader(); w.writerows(results)
+    print(f"결과 파일: {out}")
+
+    if changed and svc:
+        buf = io.BytesIO(); wb.save(buf)
+        drive_upload(svc, conf["DRIVE_FILE_ID"], buf.getvalue())
+        print("드라이브 파일의 '이카운트 등록' 칸을 갱신했습니다.")
+
+
+if __name__ == "__main__":
+    main()
