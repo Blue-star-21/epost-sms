@@ -116,7 +116,7 @@ Public Sub MakeInvoices()
     On Error GoTo Fail
     Dim ws As Object, r As Long, n As Long, total As Double
     Dim cChk As Long, cDone As Long, cRes As Long, cNo As Long, cCust As Long, cBiz As Long
-    Dim cDate As Long, cSup As Long, cVat As Long
+    Dim colDate As Long, cSup As Long, cVat As Long
     Dim body As String, listing As String, problems As String, warns As String
     Dim why As String, st As String, id As String, folder As String, k As Long
     Dim rowsPicked As New Collection, item As Variant
@@ -127,12 +127,12 @@ Public Sub MakeInvoices()
 
     cChk = ColOf(ws, "발행 요청"): cDone = ColOf(ws, "발행 완료"): cRes = ColOf(ws, "처리 결과")
     cNo = ColOf(ws, "견적번호"): cCust = ColOf(ws, "발행할 업체"): cBiz = ColOf(ws, "발행 사업자번호")
-    cDate = ColOf(ws, "견적일자"): cSup = ColOf(ws, "공급가액"): cVat = ColOf(ws, "부가세")
+    colDate = ColOf(ws, "견적일자"): cSup = ColOf(ws, "공급가액"): cVat = ColOf(ws, "부가세")
 
     For r = 2 To LastRow(ws)
         st = CellText(ws, r, cRes)
         If IsChecked(ws, r, cChk) And CellText(ws, r, cDone) = "" And CanSend(st) Then
-            why = RowProblem(ws, r, cCust, cBiz, cDate, cSup, cVat)
+            why = RowProblem(ws, r, cCust, cBiz, colDate, cSup, cVat)
             If CellText(ws, r, cNo) = "" Then why = "견적번호 없음"
             If why <> "" Then
                 problems = problems & vbLf & "- " & CellText(ws, r, cNo) & " " & ShortName(CellText(ws, r, cCust)) & ": " & why
@@ -142,12 +142,12 @@ Public Sub MakeInvoices()
                 total = total + ws.Cells(r, cSup).Value + ws.Cells(r, cVat).Value
                 If n <= 12 Then
                     listing = listing & vbLf & CellText(ws, r, cNo) & "  " & ShortName(CellText(ws, r, cCust)) & "  " & _
-                        Format$(ws.Cells(r, cDate).Value, "m/d") & "  " & Format$(ws.Cells(r, cSup).Value + ws.Cells(r, cVat).Value, "#,##0") & "원"
+                        Format$(ws.Cells(r, colDate).Value, "m/d") & "  " & Format$(ws.Cells(r, cSup).Value + ws.Cells(r, cVat).Value, "#,##0") & "원"
                 End If
-                If LooksDuplicate(ws, r, cChk, cDone, cRes, cBiz, cDate, cSup) Then
+                If LooksDuplicate(ws, r, cChk, cDone, cRes, cBiz, colDate, cSup) Then
                     warns = warns & vbLf & "- " & CellText(ws, r, cNo) & " " & ShortName(CellText(ws, r, cCust))
                 End If
-                body = body & vbCrLf & "ROW" & vbTab & Clean(CellText(ws, r, cNo)) & vbTab & Format$(ws.Cells(r, cDate).Value, "yyyymmdd") & _
+                body = body & vbCrLf & "ROW" & vbTab & Clean(CellText(ws, r, cNo)) & vbTab & Format$(ws.Cells(r, colDate).Value, "yyyymmdd") & _
                     vbTab & DigitsOnly(CellText(ws, r, cBiz)) & vbTab & Clean(ShortName(CellText(ws, r, cCust))) & _
                     vbTab & Format$(ws.Cells(r, cSup).Value, "0") & vbTab & Format$(ws.Cells(r, cVat).Value, "0")
             End If
@@ -208,7 +208,7 @@ Private Function ShortName(ByVal s As String) As String
 End Function
 
 Private Function RowProblem(ByVal ws As Object, ByVal r As Long, ByVal cCust As Long, ByVal cBiz As Long, _
-                            ByVal cDate As Long, ByVal cSup As Long, ByVal cVat As Long) As String
+                            ByVal colDate As Long, ByVal cSup As Long, ByVal cVat As Long) As String
     Dim s As Variant, v As Variant
     s = ws.Cells(r, cSup).Value
     v = ws.Cells(r, cVat).Value
@@ -216,7 +216,7 @@ Private Function RowProblem(ByVal ws As Object, ByVal r As Long, ByVal cCust As 
         RowProblem = "발행할 업체를 골라 주세요"
     ElseIf Len(DigitsOnly(CellText(ws, r, cBiz))) <> 10 Then
         RowProblem = "사업자번호가 없는 임시등록 업체"
-    ElseIf Not IsDate(ws.Cells(r, cDate).Value) Then
+    ElseIf Not IsDate(ws.Cells(r, colDate).Value) Then
         RowProblem = "견적일자 확인"
     ElseIf IsEmpty(s) Or IsEmpty(v) Or Not IsNumeric(s) Or Not IsNumeric(v) Then
         RowProblem = "금액 확인"
@@ -228,11 +228,11 @@ Private Function RowProblem(ByVal ws As Object, ByVal r As Long, ByVal cCust As 
 End Function
 
 Private Function LooksDuplicate(ByVal ws As Object, ByVal r As Long, ByVal cChk As Long, ByVal cDone As Long, ByVal cRes As Long, _
-                                ByVal cBiz As Long, ByVal cDate As Long, ByVal cSup As Long) As Boolean
+                                ByVal cBiz As Long, ByVal colDate As Long, ByVal cSup As Long) As Boolean
     Dim i As Long
     For i = 2 To LastRow(ws)
         If i <> r Then
-            If CellText(ws, i, cBiz) = CellText(ws, r, cBiz) And ws.Cells(i, cDate).Value = ws.Cells(r, cDate).Value _
+            If CellText(ws, i, cBiz) = CellText(ws, r, cBiz) And ws.Cells(i, colDate).Value = ws.Cells(r, colDate).Value _
                And ws.Cells(i, cSup).Value = ws.Cells(r, cSup).Value Then
                 If CellText(ws, i, cDone) <> "" Or InStr(CellText(ws, i, cRes), "전표") > 0 Or IsChecked(ws, i, cChk) Then
                     LooksDuplicate = True
@@ -670,9 +670,9 @@ End Function
 
 ' 업체명·체크·직접 선택은 건드리지 않는다
 Private Function UpdateRow(ByVal ws As Object, ByVal r As Long, ByVal q As Variant, ByRef changes As String) As Boolean
-    Dim cSup As Long, cDate As Long, cVat As Long, cNote As Long, cNo As Long
-    cSup = ColOf(ws, "공급가액"): cVat = ColOf(ws, "부가세"): cDate = ColOf(ws, "견적일자"): cNote = ColOf(ws, "비고"): cNo = ColOf(ws, "견적번호")
-    If ws.Cells(r, cSup).Value <> q(4) Or ws.Cells(r, cVat).Value <> q(5) Or ws.Cells(r, cDate).Value <> q(3) Then
+    Dim cSup As Long, colDate As Long, cVat As Long, cNote As Long, cNo As Long
+    cSup = ColOf(ws, "공급가액"): cVat = ColOf(ws, "부가세"): colDate = ColOf(ws, "견적일자"): cNote = ColOf(ws, "비고"): cNo = ColOf(ws, "견적번호")
+    If ws.Cells(r, cSup).Value <> q(4) Or ws.Cells(r, cVat).Value <> q(5) Or ws.Cells(r, colDate).Value <> q(3) Then
         UpdateRow = True
         If Len(changes) < 500 Then
             changes = changes & vbLf & "- " & CellText(ws, r, cNo) & " " & CellText(ws, r, ColOf(ws, "업체명")) & ": " & _
@@ -681,7 +681,7 @@ Private Function UpdateRow(ByVal ws As Object, ByVal r As Long, ByVal q As Varia
         ws.Cells(r, cSup).Value = q(4)
         ws.Cells(r, cVat).Value = q(5)
         ws.Cells(r, ColOf(ws, "합계")).Value = q(6)
-        ws.Cells(r, cDate).Value = q(3)
+        ws.Cells(r, colDate).Value = q(3)
     End If
     ws.Cells(r, cNote).Value = NoteFor(CellText(ws, r, cNote), q(7), CellText(ws, r, cNo))
 End Function
