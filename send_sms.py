@@ -17,7 +17,7 @@ from pathlib import Path
 import pandas as pd
 
 DEFAULT_TEMPLATE = (
-    "[발송안내] {name}님, 주문하신 상품이 우체국택배로 발송되었습니다.\n"
+    "[더스퀘어원 제품 발송 안내] {name}님, 주문하신 상품이 우체국택배로 발송되었습니다.\n"
     "등기번호: {tracking}\n"
     "조회: https://service.epost.go.kr/trace.RetrieveDomRigiTraceList.comm?sid1={tracking}"
 )
