@@ -119,7 +119,8 @@ def to_cust(vals):
         v = vals.get(COLS.get(key))
         v = "" if v is None else str(v).strip()
         if key == "BUSINESS_NO":
-            v = re.sub(r"\D", "", v)
+            d = re.sub(r"\D", "", v)
+            v = f"{d[:3]}-{d[3:5]}-{d[5:]}" if len(d) == 10 else d  # 713-88-01549 형식
         cust[key] = v
     missing = [k for k in REQUIRED if not cust[k]]
     return cust, missing
