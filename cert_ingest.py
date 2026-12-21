@@ -4,8 +4,8 @@
 규칙
 - 이메일이 있으면(등록증 또는 파일 이름에 '-'/'_' 로 붙인 이메일): 줄 추가 → 파일을 '완료' 폴더로 이동
   (요청 txt 가 있으면 휴지통으로)
-- 이메일이 없으면: 파일은 그대로 두고 '[상호] 이메일 주소 확인 요청.txt' 를 만듦
-  (서비스 계정이 새 파일을 못 만들면 파일 이름 앞에 '[이메일 확인 요청]' 을 붙임)
+- 이메일이 없으면: 파일 이름 앞에 '[이메일 확인 요청] ' 을 붙여 둠.
+  이름 끝에 '_이메일' (또는 '-이메일') 을 붙이면 다음 확인 때 처리하고 표시는 떼고 '완료'로 이동
 - 사업자번호가 이미 시트에 있으면 줄은 추가하지 않고 '완료'로만 옮김
 
 설정: ~/.ecount/ecount.json 에 GEMINI_API_KEY (필수), GEMINI_MODEL (선택),
@@ -204,17 +204,17 @@ def main():
         if not email:
             print(f"- [NEED EMAIL] {tag} file={fid}")
             if args.commit:
-                how = make_request_txt(svc, f"[{company}] 이메일 주소 확인 요청.txt", fid, fname)
-                new_name = fname if how == "txt" or fname.startswith(MARK) else MARK + fname
+                new_name = fname if fname.startswith(MARK) else MARK + fname
+                if new_name != fname:
+                    svc.files().update(fileId=fid, body={"name": new_name}, supportsAllDrives=True).execute()
                 state[fid] = {"name": new_name, "ocr": info}
-                print(f"  marked: {how}")
+                print("  renamed with [이메일 확인 요청]")
             continue
         res = append_row(wb, info, email, fname.replace(MARK, ""))
         print(f"- [{res.upper()}] {tag} file={fid}")
         if args.commit:
             changed |= res == "added"
             move_to_done(svc, fid, fname.replace(MARK, "") if fname.startswith(MARK) else None)
-            trash_request_txt(svc, files, company)
             state.pop(fid, None)
 
     if args.commit:
