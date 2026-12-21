@@ -31,15 +31,16 @@ CONF_DIR = Path.home() / ".ecount"
 STATUS_HEADER = "이카운트 등록"
 
 # 엑셀 열 이름 -> 이카운트 SaveBasicCust 필드 (API 매뉴얼 [거래처등록] 기본 탭 기준)
+# 열 이름에 아래 단어가 들어 있으면 그 열을 씀 (띄어쓰기·괄호·줄바꿈 무시)
 FIELD_MAP = {
-    "사업자등록번호": "BUSINESS_NO",
-    "거래처 상호(법인명)": "CUST_NAME",
-    "대표자": "BOSS_NAME",
-    "업태": "UPTAE",
-    "종목": "JONGMOK",
-    "전화번호": "TEL",
-    "전자세금계산서 이메일": "EMAIL",
-    "사업장 주소": "ADDR",
+    "BUSINESS_NO": ["사업자등록번호", "사업자번호"],
+    "CUST_NAME": ["상호", "법인명", "거래처명"],
+    "BOSS_NAME": ["대표자"],
+    "UPTAE": ["업태"],
+    "JONGMOK": ["종목"],
+    "TEL": ["전화번호"],
+    "EMAIL": ["이메일"],
+    "ADDR": ["사업장주소", "주소"],
 }
 REQUIRED = ["BUSINESS_NO", "CUST_NAME"]
 
@@ -77,6 +78,12 @@ def read_rows(wb):
     if STATUS_HEADER not in header:
         sys.exit(f"'{STATUS_HEADER}' 열을 찾지 못했습니다. 첫 줄: {header}")
     status_col = header.index(STATUS_HEADER) + 1
+    COLS.update(map_columns(header))
+    letters = {h: ws.cell(1, i + 1).column_letter for i, h in enumerate(header)}
+    print("columns: " + ", ".join(f"{k}<-{letters[v]}" for k, v in COLS.items()))
+    nf = [k for k in FIELD_MAP if k not in COLS]
+    if nf:
+        print("columns NOT found: " + ", ".join(nf))
     rows = []
     for r in range(2, ws.max_row + 1):
         vals = {h: ws.cell(r, i + 1).value for i, h in enumerate(header) if h}
@@ -88,10 +95,28 @@ def read_rows(wb):
     return ws, status_col, rows
 
 
+def norm(h):
+    return re.sub(r"[\s()（）]", "", str(h or ""))
+
+
+def map_columns(header):
+    cols = {}
+    for key, words in FIELD_MAP.items():
+        for w in words:
+            hit = next((h for h in header if h and w in norm(h) and "담당자" not in norm(h)), None)
+            if hit:
+                cols[key] = hit
+                break
+    return cols
+
+
+COLS = {}
+
+
 def to_cust(vals):
     cust = {}
-    for col, key in FIELD_MAP.items():
-        v = vals.get(col)
+    for key in FIELD_MAP:
+        v = vals.get(COLS.get(key))
         v = "" if v is None else str(v).strip()
         if key == "BUSINESS_NO":
             v = re.sub(r"\D", "", v)
@@ -151,7 +176,7 @@ def main():
         data = drive_download(svc, conf["DRIVE_FILE_ID"])
     wb = load_workbook(io.BytesIO(data))
     ws, status_col, rows = read_rows(wb)
-    print(f"등록 대상 {len(rows)}건 (MODE={mode}, {'실제 전송' if args.commit else '미리보기'})")
+    print(f"rows to register: {len(rows)} (MODE={mode}, {'COMMIT' if args.commit else 'PREVIEW only'})")
 
     api = None
     if args.commit and rows:
@@ -176,7 +201,8 @@ def main():
                     changed = True
             except Exception as e:
                 res, reason = "실패", str(e)[:300]
-        print(f"- 행{r} {name}: {res} {reason}")
+        tag = {"성공": "OK", "실패": "FAIL", "미리보기": "PREVIEW"}[res]
+        print(f"- row {r} [{tag}] biz={cust['BUSINESS_NO']} {name} {reason}")
         results.append({"행": r, "상호": name, "사업자번호": cust["BUSINESS_NO"], "결과": res, "사유": reason})
 
     Path("logs").mkdir(exist_ok=True)
@@ -184,12 +210,12 @@ def main():
     with out.open("w", newline="", encoding="utf-8-sig") as f:
         w = csv.DictWriter(f, fieldnames=["행", "상호", "사업자번호", "결과", "사유"])
         w.writeheader(); w.writerows(results)
-    print(f"결과 파일: {out}")
+    print(f"result csv: {out}")
 
     if changed and svc:
         buf = io.BytesIO(); wb.save(buf)
         drive_upload(svc, conf["DRIVE_FILE_ID"], buf.getvalue())
-        print("드라이브 파일의 '이카운트 등록' 칸을 갱신했습니다.")
+        print("drive file updated (column R marked)")
 
 
 if __name__ == "__main__":
