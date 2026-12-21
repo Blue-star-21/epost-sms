@@ -87,16 +87,23 @@ def candidate_models(key, conf):
 
 def gemini_read_any(key, models, data, mime):
     errs = []
+    import time
     for m in models:
         try:
-            out = gemini_read(key, m, data, mime)
+            try:
+                out = gemini_read(key, m, data, mime)
+            except RuntimeError as e:
+                if not any(c in str(e) for c in ("503", "500", "UNAVAILABLE")):
+                    raise
+                time.sleep(10)  # 일시적 과부하: 같은 모델로 한 번 더
+                out = gemini_read(key, m, data, mime)
             MODEL_CACHE.write_text(m)
             if models[0] != m:
                 models.insert(0, models.pop(models.index(m)))
             return out, m
         except RuntimeError as e:
             errs.append(f"{m}: {str(e)[:60]}")
-            if not any(c in str(e) for c in ("429", "404", "403", "400")):
+            if not any(c in str(e) for c in ("429", "404", "403", "400", "503", "500")):
                 break
     raise RuntimeError(" | ".join(errs))
 
