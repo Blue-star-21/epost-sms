@@ -105,8 +105,8 @@ def read_response(j):
     if int(d.get("FailCnt") or 0) >= 1:
         det = (loads(d.get("ResultDetails")) or [{}])[0]
         errs = det.get("Errors") or []
-        cust = any(e.get("ColCd") == "CUST" for e in errs)
         msg = det.get("TotalError") or "; ".join(str(e.get("Message")) for e in errs) or "이카운트가 거절함"
+        cust = any(e.get("ColCd") == "CUST" for e in errs) or "거래처코드" in msg
         raise Rejected(msg, cust)
     raise Uncertain("이카운트 응답을 해석하지 못함")
 
@@ -148,13 +148,13 @@ class InvoiceApi:
 
     def save(self, row):
         b = row["biz"]
+        # ERP 거래처코드는 보통 하이픈 형식(000-00-00000). 없는 코드라고 하면 숫자만으로 한 번 더 찾는다
         try:
-            return self._send(row, b)
+            return self._send(row, f"{b[:3]}-{b[3:5]}-{b[5:]}")
         except Rejected as e:
             if not e.cust:
                 raise
-        # API 로 등록한 거래처는 코드가 하이픈 형식(000-00-00000)
-        return self._send(row, f"{b[:3]}-{b[3:5]}-{b[5:]}")
+        return self._send(row, b)
 
 
 # ---------- 처리 ----------
