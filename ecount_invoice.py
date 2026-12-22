@@ -33,6 +33,8 @@ CERT_FOLDER_ID = "1CGTN3SZrQ5uANUnIoi2KcjndjqpNq-El"
 REQUEST_FOLDER = "계산서 요청"
 LEDGER = CONF_DIR / "invoice_ledger.json"
 SEEN = CONF_DIR / "invoice_seen.json"
+SESSION = CONF_DIR / "invoice_session.json"
+SESSION_AGE = 9 * 60  # 이카운트 로그인은 10분에 1회만 되므로 그 사이에는 앞서 받은 세션을 다시 쓴다
 MAX_AGE = timedelta(minutes=30)
 API_GAP = 11  # 이카운트 제한: 10초에 1회
 MAX_ROWS = 30
@@ -41,9 +43,10 @@ MAX_ROWS = 30
 class Rejected(Exception):
     """이카운트가 저장하지 않았다고 분명히 답한 경우"""
 
-    def __init__(self, msg, cust=False):
+    def __init__(self, msg, cust=False, retry=False):
         super().__init__(msg)
         self.cust = cust
+        self.retry = retry  # 내용 문제가 아니라 연결 문제라 나중에 그대로 다시 보내도 되는 경우
 
 
 class Uncertain(Exception):
@@ -126,8 +129,15 @@ class InvoiceApi:
         self.cr_code = str(conf.get("INVOICE_CR_CODE", "4049"))
         self.remarks = conf.get("INVOICE_REMARKS", "유럽형 배선기구")
         self.e = Ecount(c)
-        self.e.login()
-        self.last = 0.0
+        old = load_json(SESSION)
+        self.reused = old.get("mode") == mode and 0 <= time.time() - old.get("at", 0) < SESSION_AGE
+        if self.reused:
+            self.e.zone, self.e.session_id = old["zone"], old["id"]
+        else:
+            self.e.login()
+            save_json(SESSION, {"mode": mode, "at": time.time(), "zone": self.e.zone, "id": self.e.session_id})
+        # 다른 실행이 방금 보냈을 수 있으므로 다시 쓰는 세션은 첫 요청도 간격을 둔다
+        self.last = time.monotonic() if self.reused else 0.0
 
     def _send(self, row, cust):
         time.sleep(max(0, self.last + API_GAP - time.monotonic()))
@@ -147,6 +157,9 @@ class InvoiceApi:
             raise Uncertain(f"이카운트 응답을 받지 못함 ({code or type(e).__name__})") from None
         finally:
             self.last = time.monotonic()
+        if self.reused and str(j.get("Status")) != "200":
+            SESSION.unlink(missing_ok=True)
+            raise Rejected("이카운트 연결이 끊겨 저장하지 않음. 10분쯤 뒤에 다시 시도", retry=True)
         return read_response(j)
 
     def save(self, row):
@@ -212,7 +225,7 @@ def send_one(row, b, key, mode, ledger, api, make_api):
         except Exception as e:  # 로그인 단계라 저장된 것은 없음
             note = f"이카운트 로그인 실패 ({type(e).__name__})"
             print(note, "" if isinstance(e, requests.RequestException) else str(e)[:300])
-            return dict(b, status="FAIL", note=note, _stop=note)
+            return dict(b, status="FAIL", note=note, retry=True, _stop=note)
     ledger[key] = {"state": "sending", "at": datetime.now(KST).isoformat(timespec="seconds"), "mode": mode, **row}
     save_json(LEDGER, ledger)
     try:
@@ -220,7 +233,9 @@ def send_one(row, b, key, mode, ledger, api, make_api):
         res = dict(b, status="SAVED", slip=slip)
         ledger[key].update(state="saved", slip=slip)
     except Rejected as e:
-        res = dict(b, status="FAIL", note=str(e))
+        res = dict(b, status="FAIL", note=str(e), retry=e.retry)
+        if e.retry:
+            res["_stop"] = str(e)
         ledger.pop(key, None)
     except Uncertain as e:
         res = dict(b, status="CHECK", note=str(e))
