@@ -20,5 +20,5 @@ if [ ! -f .env ]; then
   echo ">> .env created. Fill it in with: nano .env"
 fi
 # 월~금 18:00 (서버 시간대 = 서울)
-{ crontab -l 2>/dev/null | grep -v epost-sms/run.sh || true; echo "0 18 * * 1-5 $PWD/run.sh"; } | crontab -
+{ crontab -l 2>/dev/null | grep -v -e epost-sms/run.sh -e epost-sms/check_inbox.sh || true; echo "0 18 * * 1-5 $PWD/run.sh"; echo "40 17 * * 1-5 $PWD/check_inbox.sh"; } | crontab -
 echo ">> SETUP DONE. Runs Mon-Fri 18:00 KST."; date; crontab -l
