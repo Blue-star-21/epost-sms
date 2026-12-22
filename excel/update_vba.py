@@ -27,7 +27,8 @@ def update(src, dst):
         path = "xl/" + rels[re.search(r'r:id="([^"]+)"', tag)[1]].removeprefix("/xl/")
         code = re.search(r'<sheetPr[^>]*codeName="([^"]+)"', names[path].decode("utf-8"))
         if not code:
-            raise ValueError(f"시트 코드 이름 없음: {tag}")
+            # 버튼 코드가 만든 시트(완료)는 VBA 편집기를 연 적이 없으면 코드 이름이 없고, 엑셀도 모듈 없이 저장한다
+            continue
         mods.append({"name": code[1], "kind": "sheet", "code": ""})
     mods.append({"name": "InvoiceButton", "kind": "std", "code": (HERE / "invoice_button.bas").read_text(encoding="utf-8")})
     with zipfile.ZipFile(dst, "w", zipfile.ZIP_DEFLATED) as z:

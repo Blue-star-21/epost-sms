@@ -617,7 +617,7 @@ Public Sub RefreshList()
     Dim cFile As Long, cDone As Long, cRes As Long, cChk As Long
     Dim added As Long, updated As Long, kept As Long, unread As Long, changes As String
     Dim gone As New Collection, goneText As String, i As Long, wasCalc As Long, sec As Long, q As Variant
-    Dim errText As String, movedCnt As Long, fileCnt As Long, fileNote As String
+    Dim errText As String, movedCnt As Long, fileCnt As Long, fileNote As String, fixedCnt As Long
 
     If Not CanWrite() Then Exit Sub
     On Error GoTo Fail
@@ -649,6 +649,7 @@ Public Sub RefreshList()
         inList(CellText(ws, r, cFile)) = r
     Next r
     SkipDoneFiles files, inList
+    fixedCnt = RepairFormulas(ws)
 
     ' 1) 파일 이름만 바뀐 줄은 새 이름으로 이어 준다
     For r = 2 To LastRow(ws)
@@ -694,6 +695,8 @@ Public Sub RefreshList()
             added = added + 1
         End If
     Next nm
+    ' 마지막 줄의 수식이 비어 있던 경우 새로 넣은 줄에도 채운다
+    RepairFormulas ws
 
     ' 4) 폴더에서 빠진 줄 정리 (물어보고)
     Application.ScreenUpdating = True
@@ -729,6 +732,7 @@ Finish:
                IIf(movedCnt > 0, vbLf & "'완료' 시트로 옮김 " & movedCnt & "건", "") & _
                IIf(fileCnt > 0, vbLf & "견적서를 00.완료 폴더로 옮김 " & fileCnt & "건", "") & _
                IIf(fileNote <> "", vbLf & "못 옮긴 견적서:" & Left$(fileNote, 200), "") & _
+               IIf(fixedCnt > 0, vbLf & "빠진 업체·사업자번호 수식 복구 " & fixedCnt & "줄", "") & _
                IIf(unread > 0, vbLf & "금액을 읽지 못한 견적서 " & unread & "건 (직접 확인 필요)", "") & _
                IIf(changes <> "", vbLf & vbLf & "바뀐 내용:" & changes, ""), vbInformation, "새로고침"
     End If
@@ -911,6 +915,106 @@ Private Function UpdateRow(ByVal ws As Object, ByVal r As Long, ByVal q As Varia
         ws.Cells(r, colDate).Value = q(3)
     End If
     ws.Cells(r, cNote).Value = NoteFor(CellText(ws, r, cNote), q(7), CellText(ws, r, cNo))
+End Function
+
+' ===== 수식 복구 =====
+' 자동으로 채워지는 칸에 직접 입력하거나 지우면 수식이 없어지고, 그 아래에 새로 추가되는 줄도 수식 없이 생긴다.
+' 수식이 빠진 줄을 찾아 다시 채우고 고친 줄 수를 돌려준다. 직접 적어 둔 업체와 번호는 잃지 않는다
+Private Function RepairFormulas(ByVal ws As Object) As Long
+    Dim titles As Variant, cols(0 To 3) As Long, donor(0 To 3) As Long, r As Long, i As Long, last As Long
+    Dim cPick As Long, cRes As Long, oldName As String, oldBiz As String, missing As Boolean, idx As Long
+    Dim todo As New Collection, names As New Collection, bizs As New Collection
+    titles = Array("검색키", "ERP 대조", "발행할 업체", "발행 사업자번호")
+    cPick = ColOf(ws, "직접 선택"): cRes = ColOf(ws, "처리 결과")
+    last = LastRow(ws)
+    For i = 0 To 3
+        cols(i) = ColOf(ws, CStr(titles(i)))
+        For r = 2 To last
+            If ws.Cells(r, cols(i)).HasFormula Then
+                donor(i) = r
+                Exit For
+            End If
+        Next r
+    Next i
+
+    For r = 2 To last
+        missing = False
+        For i = 0 To 3
+            If Not ws.Cells(r, cols(i)).HasFormula Then missing = True
+        Next i
+        ' 서버 결과를 기다리는 줄은 건드리지 않는다
+        If missing And Left$(CellText(ws, r, cRes), Len(SENT_MARK)) <> SENT_MARK Then
+            todo.Add r
+            names.Add CellText(ws, r, cols(2))
+            bizs.Add CellText(ws, r, cols(3))
+        End If
+    Next r
+    If todo.Count = 0 Then Exit Function
+
+    For idx = 1 To todo.Count
+        r = todo(idx)
+        For i = 0 To 3
+            If Not ws.Cells(r, cols(i)).HasFormula Then
+                If donor(i) > 0 Then
+                    ws.Cells(donor(i), cols(i)).Copy
+                    ws.Cells(r, cols(i)).PasteSpecial -4123
+                Else
+                    ws.Cells(r, cols(i)).Formula2 = FormulaFor(i, r, last)
+                End If
+            End If
+        Next i
+    Next idx
+    Application.CutCopyMode = False
+    ws.Calculate
+
+    For idx = 1 To todo.Count
+        r = todo(idx)
+        oldName = names(idx): oldBiz = bizs(idx)
+        ' '직접 선택'에 고른 업체가 있으면 항상 그것을 따른다
+        If CellText(ws, r, cPick) = "" And KeepTyped(oldName, oldBiz, CellText(ws, r, cols(2)), CellText(ws, r, cols(3))) Then
+            If oldName <> "" And oldBiz <> "" Then
+                ' 직접 적어 둔 업체를 '직접 선택' 칸으로 옮기면 수식이 그대로 따라간다
+                ws.Cells(r, cPick).Value = ShortName(oldName) & " | " & oldBiz
+                RepairFormulas = RepairFormulas + 1
+            Else
+                ws.Cells(r, cols(2)).Value = oldName
+                ws.Cells(r, cols(3)).NumberFormat = "@"
+                ws.Cells(r, cols(3)).Value = oldBiz
+            End If
+        Else
+            RepairFormulas = RepairFormulas + 1
+        End If
+    Next idx
+    ws.Calculate
+End Function
+
+' 직접 적어 둔 값이 수식 결과와 달라서 지켜야 하는가
+Private Function KeepTyped(ByVal oldName As String, ByVal oldBiz As String, ByVal newName As String, ByVal newBiz As String) As Boolean
+    If oldBiz <> "" Then
+        KeepTyped = (DigitsOnly(oldBiz) <> DigitsOnly(newBiz))
+    ElseIf oldName <> "" Then
+        KeepTyped = (newName = "")
+    End If
+End Function
+
+' 본보기로 쓸 줄이 하나도 없을 때 쓰는 원래 수식 (0 검색키, 1 ERP 대조, 2 발행할 업체, 3 발행 사업자번호)
+Private Function FormulaFor(ByVal kind As Long, ByVal r As Long, ByVal last As Long) As String
+    Dim wsC As Object, n As Long, a As String, b As String, f As String
+    Set wsC = ThisWorkbook.Worksheets("거래처목록")
+    n = wsC.Cells(wsC.Rows.Count, 1).End(xlUp).Row
+    a = "거래처목록!$A$2:$A$" & n
+    b = "거래처목록!$B$2:$B$" & n
+    Select Case kind
+        Case 0
+            f = "=SUBSTITUTE(SUBSTITUTE(SUBSTITUTE(SUBSTITUTE(SUBSTITUTE(SUBSTITUTE(LOWER(H#),""(주)"",""""),""주식회사"",""""),""㈜"",""""),"" "",""""),""-"",""""),""앤"",""엔"")"
+        Case 1
+            f = "=IF($T#="""","""",IF(COUNTIF(" & b & ",$T#)=1,""있음"",IF(COUNTIF(" & b & ",$T#)>1,""동명 업체 여러 개"",IF(COUNTIF(" & b & ",""*""&$T#&""*"")=1,""비슷함"",IF(COUNTIF(" & b & ",""*""&$T#&""*"")>1,""후보 여러 개"",""없음"")))))"
+        Case 2
+            f = "=IF(K#<>"""",K#,IFERROR(INDEX($K$2:$K$" & last & ",MATCH(1,($T$2:$T$" & last & "=$T#)*($K$2:$K$" & last & "<>""""),0)),IF($T#="""","""",IF(COUNTIF(" & b & ",$T#)=1,INDEX(" & a & ",MATCH($T#," & b & ",0)),""""))))"
+        Case 3
+            f = "=IFERROR(TRIM(MID(L#,FIND(""|"",L#)+1,50)),"""")"
+    End Select
+    FormulaFor = Replace(f, "#", CStr(r))
 End Function
 
 Private Sub AppendRow(ByVal ws As Object, ByVal nm As String, ByVal q As Variant)
