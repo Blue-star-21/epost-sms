@@ -45,7 +45,8 @@ def load_rows(path: Path, only_date: str | None = None):
         (i for i, row in raw.iterrows()
          if any(find_col([v], TRACK_KEYS) for v in row.dropna())), None)
     if header_idx is None:
-        sys.exit(f"엑셀에서 '등기번호' 열을 찾지 못했습니다: {path}")
+        print(f"[SKIP] no tracking-number column: {path}")
+        return []
     df = raw.iloc[header_idx + 1:].copy()
     df.columns = [str(c).strip() for c in raw.iloc[header_idx]]
     cols = list(df.columns)
@@ -54,7 +55,8 @@ def load_rows(path: Path, only_date: str | None = None):
     track_c = find_col(cols, TRACK_KEYS)
     date_c = find_col(cols, DATE_KEYS)
     if not (phone_c and track_c):
-        sys.exit(f"필요한 열을 찾지 못했습니다. 열 목록: {cols}")
+        print(f"[SKIP] columns not found in {path}: {cols}")
+        return []
 
     rows, seen = [], set()
     for _, r in df.iterrows():
@@ -86,6 +88,10 @@ def main():
     dry = os.environ.get("DRY_RUN", "1") != "0"
     test_to = re.sub(r"\D", "", os.environ.get("TEST_TO", ""))
     template = os.environ.get("MESSAGE_TEMPLATE") or DEFAULT_TEMPLATE
+    from datetime import datetime, timedelta, timezone
+    today = datetime.now(timezone(timedelta(hours=9))).strftime("%Y%m%d")
+    if args.date and args.date != today:
+        template = template.replace("오늘 ", "")
 
     if args.excel == ["sample"]:
         if not test_to:
@@ -94,7 +100,12 @@ def main():
     else:
         rows, seen = [], set()
         for x in args.excel:
-            for r in load_rows(Path(x), args.date):
+            try:
+                got = load_rows(Path(x), args.date)
+            except Exception as e:
+                print(f"[SKIP] cannot read {x}: {e}")
+                got = []
+            for r in got:
                 if r["tracking"] not in seen:
                     seen.add(r["tracking"]); rows.append(r)
         sent = set(SENT_LOG.read_text().split()) if SENT_LOG.exists() else set()
