@@ -3,7 +3,8 @@
 흐름: 엑셀 → '업체 사업자등록증/계산서 요청/요청_*.txt' (드라이브 동기화) → 이 스크립트 → 같은 파일에 결과를 덮어씀 → 엑셀이 읽음
 
 설정 (~/.ecount/ecount.json)
-  INVOICE_MODE     "preview"(기본: 저장하지 않고 확인만) | "test"(테스트 서버) | "prod"(실제 저장)
+  INVOICE_MODE     "preview"(기본: 저장하지 않고 확인만) | "prod"(실제 저장)
+                   | "test"(새 API 검증용 테스트 인증키로 전송. 이것도 실제 장부에 저장되므로 prod 와 똑같이 장부에 남긴다)
   API_CERT_KEY     실제 저장(prod)에 쓰는 인증키
   TEST_API_CERT_KEY  test 일 때 쓰는 인증키 (없으면 API_CERT_KEY)
   INVOICE_CR_CODE  매출계정 (기본 4049 제품매출)
@@ -210,22 +211,18 @@ def send_one(row, b, key, mode, ledger, api, make_api):
             note = f"이카운트 로그인 실패 ({type(e).__name__})"
             print(note, "" if isinstance(e, requests.RequestException) else str(e)[:300])
             return dict(b, status="FAIL", note=note, _stop=note)
-    real = mode == "prod"
-    if real:
-        ledger[key] = {"state": "sending", "at": datetime.now(KST).isoformat(timespec="seconds"), **row}
-        save_json(LEDGER, ledger)
+    ledger[key] = {"state": "sending", "at": datetime.now(KST).isoformat(timespec="seconds"), "mode": mode, **row}
+    save_json(LEDGER, ledger)
     try:
         slip = slip_label(api.save(row))
-        res = dict(b, status="SAVED" if real else "TEST", slip=slip)
-        if real:
-            ledger[key].update(state="saved", slip=slip)
+        res = dict(b, status="SAVED", slip=slip)
+        ledger[key].update(state="saved", slip=slip)
     except Rejected as e:
         res = dict(b, status="FAIL", note=str(e))
         ledger.pop(key, None)
     except Uncertain as e:
         res = dict(b, status="CHECK", note=str(e))
-    if real:
-        save_json(LEDGER, ledger)
+    save_json(LEDGER, ledger)
     return dict(res, _api=api)
 
 
