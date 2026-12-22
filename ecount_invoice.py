@@ -8,6 +8,7 @@
   API_CERT_KEY     실제 저장(prod)에 쓰는 인증키
   TEST_API_CERT_KEY  test 일 때 쓰는 인증키 (없으면 API_CERT_KEY)
   INVOICE_CR_CODE  매출계정 (기본 4049 제품매출)
+  INVOICE_REMARKS  적요 (기본 '유럽형 배선기구'). 이카운트가 적요를 세금계산서 품목으로 찍는다. 견적번호는 서버 장부에만 남는다
 
 국세청 전송은 하지 않는다. 저장한 건은 ~/.ecount/invoice_ledger.json 에 남겨 같은 건을 다시 저장하지 않는다.
 저장 요청 뒤 응답을 못 받은 건은 '확인 필요'로 두고 자동으로 다시 보내지 않는다.
@@ -123,6 +124,7 @@ class InvoiceApi:
         if mode == "test":
             c["API_CERT_KEY"] = conf.get("TEST_API_CERT_KEY") or conf["API_CERT_KEY"]
         self.cr_code = str(conf.get("INVOICE_CR_CODE", "4049"))
+        self.remarks = conf.get("INVOICE_REMARKS", "유럽형 배선기구")
         self.e = Ecount(c)
         self.e.login()
         self.last = 0.0
@@ -134,7 +136,7 @@ class InvoiceApi:
         body = {"InvoiceAutoList": [{"BulkDatas": {
             "TRX_DATE": row["date"], "TAX_GUBUN": "11", "CUST": cust,
             "SUPPLY_AMT": row["supply"], "VAT_AMT": row["vat"],
-            "CR_CODE": self.cr_code, "REMARKS": row["quote"]}}]}
+            "CR_CODE": self.cr_code, "REMARKS": self.remarks}}]}
         try:
             r = self.e.s.post(url, json=body, timeout=60)
             r.raise_for_status()
