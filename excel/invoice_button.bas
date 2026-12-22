@@ -5,6 +5,10 @@ Option Explicit
 
 Private Const SHEET_LIST As String = "계산서 체크리스트"
 Private Const SHEET_CONF As String = "설정"
+Private Const SHEET_DONE As String = "완료"
+Private Const FILE_MOVED As String = "00.완료 폴더로 옮김"
+Private Const SAVED_MARK As String = "이카운트 저장"
+Private Const DUP_MARK As String = "이미 저장된 건"
 Private Const SENT_MARK As String = "요청 보냄 "
 Private Const POLL_SECONDS As Long = 10
 Private Const POLL_MAX As Long = 60
@@ -134,6 +138,7 @@ Public Sub MakeInvoices()
         If IsChecked(ws, r, cChk) And CellText(ws, r, cDone) = "" And CanSend(st) Then
             why = RowProblem(ws, r, cCust, cBiz, colDate, cSup, cVat)
             If CellText(ws, r, cNo) = "" Then why = "견적번호 없음"
+            If why = "" And InDone(CellText(ws, r, cNo), CellText(ws, r, cBiz)) Then why = "'완료' 시트에 이미 있음"
             If why <> "" Then
                 problems = problems & vbLf & "- " & CellText(ws, r, cNo) & " " & ShortName(CellText(ws, r, cCust)) & ": " & why
             Else
@@ -320,20 +325,234 @@ Private Function ApplyResult(ByVal ws As Object, ByVal id As String, ByRef msg A
         If CellText(ws, r, cRes) = SENT_MARK & id Then ws.Cells(r, cRes).Value = "확인 필요: 서버 결과에 이 건이 없습니다"
     Next r
     msg = "정상 " & okCnt & "건, 확인할 것 " & badCnt & "건" & vbLf & msg
-    If Not ThisWorkbook.ReadOnly Then ThisWorkbook.Save
+    ' 받은 결과를 먼저 저장하고, 그다음에 끝난 줄과 견적서를 옮긴다
+    If Not ThisWorkbook.ReadOnly Then
+        ThisWorkbook.Save
+        msg = msg & MoveFinished(ws)
+    End If
     ApplyResult = True
+End Function
+
+' 끝난 줄은 '완료' 시트로, 견적서는 00.완료 폴더로 옮기고 안내 문구를 돌려준다
+Private Function MoveFinished(ByVal ws As Object) As String
+    Dim movedCnt As Long, fileCnt As Long, fileNote As String
+    On Error GoTo Fail
+    movedCnt = MoveDoneRows(ws)
+    If movedCnt = 0 Then Exit Function
+    MoveFinished = vbLf & vbLf & "저장된 " & movedCnt & "건은 '완료' 시트로 옮겼습니다. 국세청 전송은 이카운트에서 직접 해 주세요."
+    ThisWorkbook.Save
+    fileCnt = MoveQuoteFiles(fileNote)
+    If fileCnt > 0 Then MoveFinished = MoveFinished & vbLf & "견적서 " & fileCnt & "건을 00.완료 폴더로 옮겼습니다."
+    If fileNote <> "" Then MoveFinished = MoveFinished & vbLf & "못 옮긴 견적서:" & Left$(fileNote, 200)
+    ThisWorkbook.Save
+    Exit Function
+Fail:
+    MoveFinished = MoveFinished & vbLf & vbLf & "이카운트 결과는 적었지만 완료 처리 중 오류가 났습니다: " & Err.Description & vbLf & "이 창을 캡처해 보내 주세요."
 End Function
 
 Private Function ResultText(ByVal code As String, ByVal slip As String, ByVal note As String) As String
     Select Case code
-        Case "SAVED": ResultText = "이카운트 저장 / 국세청 전송 전 / 전표 " & slip
-        Case "DUP": ResultText = "이미 저장된 건 / 전표 " & slip
+        Case "SAVED": ResultText = SAVED_MARK & " / 국세청 전송 전 / 전표 " & slip
+        Case "DUP": ResultText = DUP_MARK & " / 전표 " & slip
         Case "TEST": ResultText = "시험 저장(테스트 서버) " & slip
         Case "PREVIEW": ResultText = "미리보기 확인 (저장 안 함)"
         Case "CHECK": ResultText = "확인 필요: " & note
         Case Else: ResultText = "실패: " & note
     End Select
 End Function
+
+' ===== 완료 시트 =====
+Private Function DoneSheet(ByVal make As Boolean) As Object
+    Dim sh As Object, ws As Object, back As Object
+    For Each sh In ThisWorkbook.Worksheets
+        If sh.Name = SHEET_DONE Then
+            Set DoneSheet = sh
+            Exit Function
+        End If
+    Next sh
+    If Not make Then Exit Function
+    Set ws = ListSheet()
+    Set back = ThisWorkbook.ActiveSheet
+    Set sh = ThisWorkbook.Worksheets.Add(After:=ws)
+    sh.Name = SHEET_DONE
+    ws.Range("A1:S1").Copy
+    sh.Range("A1").PasteSpecial 8
+    sh.Range("A1").PasteSpecial -4122
+    Application.CutCopyMode = False
+    sh.Range("A1:S1").Value = ws.Range("A1:S1").Value
+    ws.Range("S1").Copy
+    sh.Range("T1:U1").PasteSpecial -4122
+    Application.CutCopyMode = False
+    sh.Range("T1").Value = "옮긴 날짜"
+    sh.Range("U1").Value = "견적서 파일"
+    sh.Columns(20).ColumnWidth = 14
+    sh.Columns(21).ColumnWidth = 40
+    sh.Rows(1).RowHeight = 24
+    back.Activate
+    Set DoneSheet = sh
+End Function
+
+' 이카운트에 저장됐거나 완료라고 적힌 줄인가
+Private Function IsDoneRow(ByVal ws As Object, ByVal r As Long) As Boolean
+    Dim st As String
+    st = CellText(ws, r, ColOf(ws, "처리 결과"))
+    IsDoneRow = (CellText(ws, r, ColOf(ws, "발행 완료")) = "완료" Or Left$(st, Len(SAVED_MARK)) = SAVED_MARK Or Left$(st, Len(DUP_MARK)) = DUP_MARK)
+End Function
+
+' 끝난 줄을 '완료' 시트로 옮기고 옮긴 건수를 돌려준다. 새 줄을 만들 본보기가 필요해 목록의 마지막 한 줄은 남긴다
+Private Function MoveDoneRows(ByVal ws As Object) As Long
+    Dim r As Long, n As Long, sh As Object, picked As New Collection, i As Long, first As Long
+    If ws.FilterMode Then ws.ShowAllData
+    For r = 2 To LastRow(ws)
+        If IsDoneRow(ws, r) Then picked.Add r
+    Next r
+    If picked.Count = 0 Then Exit Function
+    Set sh = DoneSheet(True)
+    first = 1
+    If picked.Count >= LastRow(ws) - 1 Then first = 2
+    ' 아래에서 위로 지워야 줄 번호가 밀리지 않는다. 먼저 모두 옮겨 적고 나서 지운다
+    For i = first To picked.Count
+        r = picked(i)
+        n = LastRow(sh) + 1
+        ws.Range("A" & r & ":S" & r).Copy
+        sh.Range("A" & n).PasteSpecial -4122
+        Application.CutCopyMode = False
+        sh.Cells(n, ColOf(sh, "발행 사업자번호")).NumberFormat = "@"
+        sh.Range("A" & n & ":S" & n).Value = ws.Range("A" & r & ":S" & r).Value
+        sh.Cells(n, 1).Value = n - 1
+        sh.Cells(n, 20).Value = Format$(Now, "yyyy-mm-dd")
+        sh.Rows(n).RowHeight = ws.Rows(r).RowHeight
+        MoveDoneRows = MoveDoneRows + 1
+    Next i
+    For i = picked.Count To first Step -1
+        KeepChoice ws, picked(i)
+        ws.Rows(picked(i)).Delete
+    Next i
+    For r = 2 To LastRow(ws)
+        ws.Cells(r, 1).Value = r - 1
+    Next r
+    ' 목록 아래 '발행 완료 건수'는 완료 시트에서 센다
+    For r = LastRow(ws) + 1 To LastRow(ws) + 8
+        If CellText(ws, r, ColOf(ws, "담당자")) = "발행 완료 건수" Then ws.Cells(r, ColOf(ws, "합계")).Formula = "=COUNTA('" & SHEET_DONE & "'!E:E)-1"
+    Next r
+End Function
+
+' 이 줄의 '직접 선택'을 따라가던 같은 업체 줄이 있으면, 줄이 없어지기 전에 선택을 넘겨준다
+Private Sub KeepChoice(ByVal ws As Object, ByVal r As Long)
+    Dim i As Long, cPick As Long, cKey As Long, heir As Long
+    cPick = ColOf(ws, "직접 선택")
+    cKey = ColOf(ws, "검색키")
+    If CellText(ws, r, cPick) = "" Then Exit Sub
+    For i = 2 To LastRow(ws)
+        If i <> r And CellText(ws, i, cKey) = CellText(ws, r, cKey) Then
+            If CellText(ws, i, cPick) <> "" Then Exit Sub
+            If heir = 0 Then heir = i
+        End If
+    Next i
+    If heir > 0 Then ws.Cells(heir, cPick).Value = ws.Cells(r, cPick).Value
+End Sub
+
+' '완료' 시트에 있는 건의 견적서(엑셀과 같은 견적의 PDF)를 00.완료 폴더로 옮긴다.
+' 못 옮긴 건은 이유를 적어 두고 다음 새로고침 때 다시 해 본다. 같은 이름의 파일이 있으면 덮어쓰지 않는다
+Private Function MoveQuoteFiles(ByRef problems As String) As Long
+    Dim sh As Object, fso As Object, files As Object, target As String, r As Long, nm As String, note As String
+    Set sh = DoneSheet(False)
+    If sh Is Nothing Then Exit Function
+    Set fso = CreateObject("Scripting.FileSystemObject")
+    Set files = CreateObject("Scripting.Dictionary")
+    files.CompareMode = 1
+    ScanFolder files
+    target = Conf("견적 폴더") & "\00.완료"
+    For r = 2 To LastRow(sh)
+        If CellText(sh, r, 21) <> FILE_MOVED Then
+            nm = CurrentName(files, CellText(sh, r, ColOf(sh, "파일명")))
+            If Not fso.FolderExists(target) Then
+                note = "00.완료 폴더를 찾지 못함"
+            ElseIf files.Exists(nm) Then
+                note = MoveOneQuote(fso, CStr(files(nm)), target)
+            ElseIf fso.FileExists(target & "\" & nm) Then
+                note = MovePdfs(fso, Conf("견적 폴더"), nm, target)
+            Else
+                note = "견적 폴더에 파일이 없음"
+            End If
+            If note = "" Then
+                note = FILE_MOVED
+                MoveQuoteFiles = MoveQuoteFiles + 1
+            ElseIf note <> CellText(sh, r, 21) Then
+                problems = problems & vbLf & "- " & Left$(nm, 40) & ": " & note
+            End If
+            sh.Cells(r, 21).Value = note
+        End If
+    Next r
+End Function
+
+' 목록에 넣은 뒤 파일 이름 뒷부분만 바뀌었으면 지금 이름을 돌려준다
+Private Function CurrentName(ByVal files As Object, ByVal nm As String) As String
+    Dim k As Variant
+    CurrentName = nm
+    If files.Exists(nm) Then Exit Function
+    For Each k In files.Keys
+        If FileKey(CStr(k)) = FileKey(nm) Then CurrentName = CStr(k)
+    Next k
+End Function
+
+Private Function MoveOneQuote(ByVal fso As Object, ByVal path As String, ByVal target As String) As String
+    Dim nm As String, srcDir As String
+    nm = fso.GetFileName(path)
+    srcDir = fso.GetParentFolderName(path)
+    MoveOneQuote = MoveFileSafe(fso, path, target)
+    If MoveOneQuote = "" Then MoveOneQuote = MovePdfs(fso, srcDir, nm, target)
+End Function
+
+Private Function MovePdfs(ByVal fso As Object, ByVal srcDir As String, ByVal nm As String, ByVal target As String) As String
+    Dim f As Object, pdfs As New Collection, i As Long, why As String
+    For Each f In fso.GetFolder(srcDir).Files
+        If LCase$(Right$(f.Name, 4)) = ".pdf" And FileKey(f.Name) = FileKey(nm) Then pdfs.Add CStr(f.Path)
+    Next f
+    For i = 1 To pdfs.Count
+        why = MoveFileSafe(fso, pdfs(i), target)
+        If why <> "" Then MovePdfs = "PDF " & why
+    Next i
+End Function
+
+Private Function MoveFileSafe(ByVal fso As Object, ByVal path As String, ByVal target As String) As String
+    Dim dest As String
+    dest = target & "\" & fso.GetFileName(path)
+    If fso.FileExists(dest) Then
+        MoveFileSafe = "00.완료에 같은 이름의 파일이 이미 있음"
+        Exit Function
+    End If
+    On Error Resume Next
+    fso.MoveFile path, dest
+    If Err.Number <> 0 Then MoveFileSafe = "옮기지 못함 (파일이 열려 있는지 확인)"
+    On Error GoTo 0
+End Function
+
+Private Function InDone(ByVal quoteNo As String, ByVal biz As String) As Boolean
+    Dim sh As Object, r As Long
+    Set sh = DoneSheet(False)
+    If sh Is Nothing Then Exit Function
+    For r = 2 To LastRow(sh)
+        If SameNo(CellText(sh, r, ColOf(sh, "견적번호")), quoteNo) And DigitsOnly(CellText(sh, r, ColOf(sh, "발행 사업자번호"))) = DigitsOnly(biz) Then
+            InDone = True
+            Exit Function
+        End If
+    Next r
+End Function
+
+' 완료 시트에 있는 견적서는 새로고침 대상에서 뺀다
+Private Sub SkipDoneFiles(ByVal files As Object, ByVal inList As Object)
+    Dim sh As Object, keys As Object, r As Long, nm As Variant
+    Set sh = DoneSheet(False)
+    If sh Is Nothing Then Exit Sub
+    Set keys = CreateObject("Scripting.Dictionary")
+    For r = 2 To LastRow(sh)
+        keys(FileKey(CellText(sh, r, ColOf(sh, "파일명")))) = True
+    Next r
+    For Each nm In files.keys
+        If keys.Exists(FileKey(CStr(nm))) And Not inList.Exists(CStr(nm)) Then files.Remove nm
+    Next nm
+End Sub
 
 Private Sub StartPoll()
     StopPoll
@@ -398,7 +617,7 @@ Public Sub RefreshList()
     Dim cFile As Long, cDone As Long, cRes As Long, cChk As Long
     Dim added As Long, updated As Long, kept As Long, unread As Long, changes As String
     Dim gone As New Collection, goneText As String, i As Long, wasCalc As Long, sec As Long, q As Variant
-    Dim errText As String
+    Dim errText As String, movedCnt As Long, fileCnt As Long, fileNote As String
 
     If Not CanWrite() Then Exit Sub
     On Error GoTo Fail
@@ -417,7 +636,11 @@ Public Sub RefreshList()
     Application.EnableEvents = False
     Application.DisplayAlerts = False
     Application.AutomationSecurity = 3
-    If ws.FilterMode Then ws.ShowAllData
+    movedCnt = MoveDoneRows(ws)
+    ThisWorkbook.Save
+    fileCnt = MoveQuoteFiles(fileNote)
+    files.RemoveAll
+    ScanFolder files
 
     cFile = ColOf(ws, "파일명"): cDone = ColOf(ws, "발행 완료"): cRes = ColOf(ws, "처리 결과"): cChk = ColOf(ws, "발행 요청")
     Set inList = CreateObject("Scripting.Dictionary")
@@ -425,6 +648,7 @@ Public Sub RefreshList()
     For r = 2 To LastRow(ws)
         inList(CellText(ws, r, cFile)) = r
     Next r
+    SkipDoneFiles files, inList
 
     ' 1) 파일 이름만 바뀐 줄은 새 이름으로 이어 준다
     For r = 2 To LastRow(ws)
@@ -499,9 +723,12 @@ Finish:
     Application.EnableEvents = True
     Application.ScreenUpdating = True
     If errText <> "" Then
-        MsgBox "새로고침 중 오류: " & errText & vbLf & "저장하지 않았으니, 저장하지 말고 닫았다가 다시 열어 주세요.", vbExclamation, "새로고침"
+        MsgBox "새로고침 중 오류: " & errText & vbLf & "이 창을 캡처해 보내 주시고, 저장하지 말고 닫았다가 다시 열어 주세요.", vbExclamation, "새로고침"
     Else
         MsgBox "새로고침 완료" & vbLf & "새로 추가 " & added & "건, 금액·날짜 바뀜 " & updated & "건, 목록에서 뺌 " & gone.Count & "건" & _
+               IIf(movedCnt > 0, vbLf & "'완료' 시트로 옮김 " & movedCnt & "건", "") & _
+               IIf(fileCnt > 0, vbLf & "견적서를 00.완료 폴더로 옮김 " & fileCnt & "건", "") & _
+               IIf(fileNote <> "", vbLf & "못 옮긴 견적서:" & Left$(fileNote, 200), "") & _
                IIf(unread > 0, vbLf & "금액을 읽지 못한 견적서 " & unread & "건 (직접 확인 필요)", "") & _
                IIf(changes <> "", vbLf & vbLf & "바뀐 내용:" & changes, ""), vbInformation, "새로고침"
     End If
